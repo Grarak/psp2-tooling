@@ -854,22 +854,28 @@ class LoadpClient:
     a second one that arrives meanwhile, so requests queue here until the reply.
     """
 
-    def __init__(self, send, note):
+    def __init__(self, send, note, host0_served):
         self.send = send
         self.note = note
+        self.host0_served = host0_served
         self.open = False
         self.waiting = None         # the opcode whose reply has not arrived
         self.queue = []
         self.last = 'nothing launched'
 
-    def request(self, payload, text):
-        self.queue.append((payload, text))
+    def request(self, payload, text, path=''):
+        self.queue.append((payload, text, path))
         self.pump()
 
     def pump(self):
         if not self.open or self.waiting is not None or not self.queue:
             return
-        payload, text = self.queue.pop(0)
+        payload, text, path = self.queue.pop(0)
+        if path.lower().startswith('host0:') and not self.host0_served():
+            warning = (f'warning: launching {path}, but the Vita has announced no host0: (DRFP) '
+                       'on this link; a DevKit announces it on its own USB port (--usb)')
+            print(warning, file=sys.stderr, flush=True)
+            self.note(warning)
         self.waiting = payload[1]
         self.note(f'LOADP request {self.waiting:#04x} {text}')
         self.send(payload)
@@ -884,7 +890,7 @@ class LoadpClient:
             self.request(loadp_title(LOADP_LAUNCH_TITLE, target), f'launch title {target}')
         else:
             self.request(loadp_create_process(target, arguments, appmgr),
-                         f'{"launch" if appmgr else "spawn"} {target!r} {list(arguments)}')
+                         f'{"launch" if appmgr else "spawn"} {target!r} {list(arguments)}', target)
 
     def kill(self, target):
         if loadp_is_title(target):
@@ -1155,7 +1161,8 @@ class TargetManager:
         self.disconnecting_units = set()
         self.wait_for_ready = getattr(args, 'wait_for_ready', False)
         self.ctrlp = CtrlpClient(self.sender(PROTOCOL_CTRLP), stream.note)
-        self.loadp = LoadpClient(self.sender(PROTOCOL_LOADP), stream.note)
+        self.loadp = LoadpClient(self.sender(PROTOCOL_LOADP), stream.note,
+                                 lambda: PROTOCOL_DRFP in self.announced)
         self.dbgp = DbgpClient(self.sender(PROTOCOL_DBGP), stream.note)
         self.servers = {
             PROTOCOL_DRFP: DrfpServer(args.host0, self.sender(PROTOCOL_DRFP), stream.note),
