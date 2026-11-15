@@ -854,10 +854,10 @@ class LoadpClient:
     a second one that arrives meanwhile, so requests queue here until the reply.
     """
 
-    def __init__(self, send, note, host0_served):
+    def __init__(self, send, note, host0_problem):
         self.send = send
         self.note = note
-        self.host0_served = host0_served
+        self.host0_problem = host0_problem
         self.open = False
         self.waiting = None         # the opcode whose reply has not arrived
         self.queue = []
@@ -871,9 +871,9 @@ class LoadpClient:
         if not self.open or self.waiting is not None or not self.queue:
             return
         payload, text, path = self.queue.pop(0)
-        if path.lower().startswith('host0:') and not self.host0_served():
-            warning = (f'warning: launching {path}, but the Vita has announced no host0: (DRFP) '
-                       'on this link; a DevKit announces it on its own USB port (--usb)')
+        problem = self.host0_problem() if path.lower().startswith('host0:') else None
+        if problem:
+            warning = f'warning: launching {path}, but {problem}'
             print(warning, file=sys.stderr, flush=True)
             self.note(warning)
         self.waiting = payload[1]
@@ -1161,15 +1161,16 @@ class TargetManager:
         self.disconnecting_units = set()
         self.wait_for_ready = getattr(args, 'wait_for_ready', False)
         self.ctrlp = CtrlpClient(self.sender(PROTOCOL_CTRLP), stream.note)
-        self.loadp = LoadpClient(self.sender(PROTOCOL_LOADP), stream.note,
-                                 lambda: PROTOCOL_DRFP in self.announced)
+        self.loadp = LoadpClient(self.sender(PROTOCOL_LOADP), stream.note, self.host0_problem)
         self.dbgp = DbgpClient(self.sender(PROTOCOL_DBGP), stream.note)
         self.servers = {
-            PROTOCOL_DRFP: DrfpServer(args.host0, self.sender(PROTOCOL_DRFP), stream.note),
             PROTOCOL_CTRLP: self.ctrlp,
             PROTOCOL_LOADP: self.loadp,
             PROTOCOL_DBGP: self.dbgp,
         }
+        if args.host0 is not None:
+            self.servers[PROTOCOL_DRFP] = DrfpServer(args.host0, self.sender(PROTOCOL_DRFP),
+                                                     stream.note)
         tty_log = getattr(args, 'tty_log', None)
         for port in range(TTYP_PORTS):
             self.servers[PROTOCOL_TTYP + port] = TtyServer(port, tty_log, stream.note)
@@ -1183,6 +1184,15 @@ class TargetManager:
         # The connect is repeated while DfMgr sends nothing at all (connect_due).
         self.answered = False
         self.connect_at = None
+
+    def host0_problem(self):
+        """Why host0: is not served over this link, or None."""
+        if PROTOCOL_DRFP not in self.servers:
+            return 'no --host0 was given'
+        if PROTOCOL_DRFP not in self.announced:
+            return ('the Vita has announced no host0: (DRFP) on this link; a DevKit announces it '
+                    'on its own USB port (--usb) unless DIP switch 0xC3 is set')
+        return None
 
     def next_timeout(self):
         """Seconds until a timed press has to be released or --launch is due, or None."""
@@ -1705,8 +1715,8 @@ def main():
                         help='directory for the packet log')
     parser.add_argument('--log-name', default='deci4p.log',
                         help='file name of the packet log (default deci4p.log)')
-    parser.add_argument('--host0', type=Path, required=True,
-                        help='directory served as host0:')
+    parser.add_argument('--host0', type=Path,
+                        help='directory served as host0: (required with --usb and --socket)')
     parser.add_argument('--wait-for-ready', action='store_true',
                         help='do not send startup packets before a genuine manager announcement; '
                              'needed when retail DbgUsb configures before DfMgr binds')
@@ -1728,8 +1738,15 @@ def main():
         parser.error('give one of --usb, --cp-usb and --socket')
     if args.vita_node is None:
         args.vita_node = NODE_VITA_SDIO if args.cp_usb else NODE_VITA_USB
-    if not args.host0.is_dir():
+    if args.host0 is None:
+        if not args.cp_usb:
+            parser.error('--host0 is required with --usb and --socket')
+    elif not args.host0.is_dir():
         parser.error(f'--host0 {args.host0} is not a directory')
+    elif args.cp_usb:
+        # DRFP registers on the USB unit, unless DIP switch 0xC3 is set.
+        print('warning: --host0 with --cp-usb: the Vita serves host0: (DRFP) over its debug SDIO '
+              'only with DIP switch 0xC3 set; otherwise use --usb', file=sys.stderr, flush=True)
     try:
         serve(args)
     except KeyboardInterrupt:
