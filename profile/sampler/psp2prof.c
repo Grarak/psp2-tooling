@@ -744,6 +744,15 @@ static uint32_t open_stacks(uint32_t mask) {
     return usable;
 }
 
+// A ring's memory: kernel RW from PhyCont, never from the kernel's own partition
+// (ScePhyMemPartKD, SCE_KERNEL_MEMBLOCK_TYPE_KERNEL_RW). KD has 1 to 2 MiB free with a title
+// running, and the rings are kept until the module stops: on the boots where a 2 MiB ring fit,
+// it took what was left, and the kernel's next allocation of its own ("Cannot allocate physical
+// memory from [ScePhyMemPartKD] 0x00000000") froze the console.
+static SceUID alloc_ring(const char *name, uint32_t size) {
+    return ksceKernelAllocMemBlock(name, 0x1080d006, size, NULL);
+}
+
 static int start_sampler(uint32_t hz, uint32_t cores, uint32_t stack, uint32_t stack_hz,
                          uint32_t stack_cores, uint32_t waits, uint32_t waits_hz,
                          uint32_t pmu_cores) {
@@ -767,12 +776,7 @@ static int start_sampler(uint32_t hz, uint32_t cores, uint32_t stack, uint32_t s
     }
     if (ring_uid < 0) {
         void *base = NULL;
-        ring_uid = ksceKernelAllocMemBlock("psp2prof_ring", SCE_KERNEL_MEMBLOCK_TYPE_KERNEL_RW,
-                                           RING * sizeof(Sample), NULL);
-        // A retail kernel has about 2 MiB of KD free after boot (0x80024302 here): take
-        // kernel RW from PhyCont instead, as the retail port of dtracep does.
-        if (ring_uid < 0)
-            ring_uid = ksceKernelAllocMemBlock("psp2prof_ring", 0x1080d006, RING * sizeof(Sample), NULL);
+        ring_uid = alloc_ring("psp2prof_ring", RING * sizeof(Sample));
         if (ring_uid < 0 || ksceKernelGetMemBlockBase(ring_uid, &base) < 0) {
             ksceKernelPrintf("[psp2prof] the sample ring failed: 0x%08X\n", ring_uid);
             ring_uid = -1;
@@ -782,11 +786,7 @@ static int start_sampler(uint32_t hz, uint32_t cores, uint32_t stack, uint32_t s
     }
     if (stack && stack_uid < 0) {
         void *base = NULL;
-        stack_uid = ksceKernelAllocMemBlock("psp2prof_stacks", SCE_KERNEL_MEMBLOCK_TYPE_KERNEL_RW,
-                                            (STACK_RING * STACK_SLOT + 0xFFFu) & ~0xFFFu, NULL);
-        if (stack_uid < 0)
-            stack_uid = ksceKernelAllocMemBlock("psp2prof_stacks", 0x1080d006,
-                                                (STACK_RING * STACK_SLOT + 0xFFFu) & ~0xFFFu, NULL);
+        stack_uid = alloc_ring("psp2prof_stacks", (STACK_RING * STACK_SLOT + 0xFFFu) & ~0xFFFu);
         if (stack_uid < 0 || ksceKernelGetMemBlockBase(stack_uid, &base) < 0) {
             ksceKernelPrintf("[psp2prof] the stack ring failed: 0x%08X\n", stack_uid);
             stack_uid = -1;
@@ -796,11 +796,7 @@ static int start_sampler(uint32_t hz, uint32_t cores, uint32_t stack, uint32_t s
     }
     if (waits && wait_uid < 0) {
         void *base = NULL;
-        wait_uid = ksceKernelAllocMemBlock("psp2prof_waits", SCE_KERNEL_MEMBLOCK_TYPE_KERNEL_RW,
-                                           WAIT_RING * sizeof(WaitSample), NULL);
-        if (wait_uid < 0)
-            wait_uid = ksceKernelAllocMemBlock("psp2prof_waits", 0x1080d006,
-                                               WAIT_RING * sizeof(WaitSample), NULL);
+        wait_uid = alloc_ring("psp2prof_waits", WAIT_RING * sizeof(WaitSample));
         if (wait_uid < 0 || ksceKernelGetMemBlockBase(wait_uid, &base) < 0) {
             ksceKernelPrintf("[psp2prof] the wait ring failed: 0x%08X\n", wait_uid);
             wait_uid = -1;
@@ -810,11 +806,7 @@ static int start_sampler(uint32_t hz, uint32_t cores, uint32_t stack, uint32_t s
     }
     if (pmu_nevents && pmu_uid < 0) {
         void *base = NULL;
-        pmu_uid = ksceKernelAllocMemBlock("psp2prof_pmu", SCE_KERNEL_MEMBLOCK_TYPE_KERNEL_RW,
-                                          RING * sizeof(PmuSample), NULL);
-        if (pmu_uid < 0)
-            pmu_uid = ksceKernelAllocMemBlock("psp2prof_pmu", 0x1080d006, RING * sizeof(PmuSample),
-                                              NULL);
+        pmu_uid = alloc_ring("psp2prof_pmu", RING * sizeof(PmuSample));
         if (pmu_uid < 0 || ksceKernelGetMemBlockBase(pmu_uid, &base) < 0) {
             ksceKernelPrintf("[psp2prof] the PMU ring failed: 0x%08X\n", pmu_uid);
             pmu_uid = -1;
