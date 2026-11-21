@@ -28,6 +28,11 @@ that powered down) is left out and counted as a reset. A stack snapshot (stack=)
 for several milliseconds and runs its loads on it: on the cores snapshots were taken of, every
 period that starts at a snapshot's sample (every hz/stackhz-th) is left out.
 
+The kernel keeps the counters per thread (a context switch saves one thread's and loads the
+next one's), so a period counts only when both of its reads caught the same thread: then the
+difference is that thread's own counts between them, whatever ran on the core in between, and
+the cycles are its own cycles. Periods across a change of thread are left out.
+
 A sample's PC is taken as DBGPCSR read it: on the Cortex-A9 the destination of the last branch
 (see perf_data), which names the function the core was in.
 
@@ -106,7 +111,7 @@ def main():
     per = collections.defaultdict(lambda: [0] * (len(events) + 2))  # function -> samples, counts...
     lengths = collections.defaultdict(list)  # function -> its periods' cycles
     totals = [0] * (len(events) + 2)
-    gaps = resets = unread = halted = long = 0
+    gaps = resets = unread = halted = long = switched = 0
     for core, rows in by_core.items():
         rows.sort(key=lambda p: p[0] >> 2)
         counted = [n for n in range(1, len(events) + 1) if any(r[n] for r in rows)] + [7]
@@ -122,6 +127,10 @@ def main():
                 continue
             s = samples.get(cur[0])
             if not s or s[1] == 0xFFFFFFFF:
+                continue
+            before = samples.get(prev[0])
+            if not before or before[2] != s[2]:
+                switched += 1
                 continue
             if want is not None and s[2] not in want:
                 continue
@@ -147,9 +156,12 @@ def main():
 
     cores = ', '.join(str(c) for c in sorted(by_core))
     print(f'{args.capture.name}: {totals[0]} periods credited (cores {cores}; left out: {gaps} after '
-          f'a gap, {halted} with a stack snapshot, {unread} next to a read in WFI, {resets} with '
-          f'a counter reset, {long} longer than --max-cycles; '
-          f'{cap["pmu_dropped"]} PMU samples dropped)')
+          f'a gap, {halted} with a stack snapshot, {unread} next to a read in WFI, {switched} '
+          f'across a change of thread, {resets} with a counter reset, {long} longer than '
+          f'--max-cycles; {cap["pmu_dropped"]} PMU samples dropped)')
+    if cap['pmu_pid']:
+        print(f'events in process {cap["pmu_pid"]:#x}\'s threads: {len(cap["pmu_threads"])} given, '
+              f'{cap["pmu_refused"]} refused')
     if not totals[0]:
         return
     cyc = totals[-1]

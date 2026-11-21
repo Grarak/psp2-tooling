@@ -199,7 +199,8 @@ def read_p2pf(path: Path):
     capture = dict(hz=hz, cores=cores, auth=auth, samples=[], threads={}, dropped=0,
                    modules=collections.defaultdict(list), complete=False, waits=[],
                    wait_dropped=0, watched=0, wait_objects={}, pmu_events=[], pmu_cores=0,
-                   pmu=[], pmu_dropped=0, pmu_failed=0, snapshots=[])
+                   pmu=[], pmu_dropped=0, pmu_failed=0, pmu_pid=0, pmu_threads=[],
+                   pmu_refused=0, snapshots=[])
     at = 32
     while at + 8 <= len(data):
         tag, size = struct.unpack_from('<4sI', data, at)
@@ -236,6 +237,10 @@ def read_p2pf(path: Path):
             capture['snapshots'].append((when, cpu & 3))
         elif tag == b'PDRP':
             capture['pmu_dropped'], capture['pmu_failed'] = struct.unpack_from('<2I', payload)
+        elif tag == b'PMUT':
+            capture['pmu_pid'], capture['pmu_refused'], *threads = struct.unpack_from(
+                f'<{size // 4}I', payload)
+            capture['pmu_threads'] = threads
         elif tag == b'END ':
             capture['complete'] = True
             break

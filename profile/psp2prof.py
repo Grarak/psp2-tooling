@@ -30,6 +30,13 @@ the function its sample landed in: a period is the whole time between two sample
 apart phases longer than a period (sample one core at --hz 10000 for short ones). A core in WFI
 reads zeros, and a stack snapshot halts its core: pmu_attr.py leaves those periods out. What the
 PMU held before goes back after the capture (Sony's ScePerf programs the same registers).
+
+The kernel keeps the PMU per thread (each context switch saves one thread's counters and event
+types and loads the next one's), so --pmu alone counts in whichever threads ran when the capture
+started. --pmu-pid PID puts the events into that process's own threads instead, through the
+kernel's per-thread PMU calls, as the samples first catch each one running; the registers are
+then only read. A thread counts only while its own PMCR enables the counters (the process's
+default). After the capture its event counters are stopped and its event types cleared.
 """
 import argparse
 import sys
@@ -62,6 +69,8 @@ def main():
                         help='up to six PMU events, comma-separated names or numbers (default: none)')
     parser.add_argument('--pmu-cores', type=lambda v: int(v, 0), default=0,
                         help='cores whose PMU counts (default: --cores)')
+    parser.add_argument('--pmu-pid', type=lambda v: int(v, 0), default=0,
+                        help="a process ID: the --pmu events in that process's threads")
     parser.add_argument('--timeout', type=float, default=30.0,
                         help='seconds past the capture to wait for its file')
     args = parser.parse_args()
@@ -78,8 +87,10 @@ def main():
     if len(events) > 6 or any(not 0 <= e <= 0xFF for e in events):
         sys.exit('--pmu: up to six events, 0x00..0xFF: ' + ', '.join(
             f'{n:#04x} {name}' for n, name in sorted(PMU_EVENT_NAMES.items())))
+    if args.pmu_pid and not events:
+        sys.exit('--pmu-pid needs --pmu')
     pmu = (f' pmu={",".join(f"{e:#x}" for e in events)} pmucores={args.pmu_cores or args.cores:#x}'
-           if events else '')
+           + (f' pmupid={args.pmu_pid:#x}' if args.pmu_pid else '') if events else '')
     pending.write_text(f'seconds={args.seconds} hz={args.hz} cores={args.cores:#x}{stack}{waits}'
                        f'{pmu} name={args.name}\n')
     pending.rename(request)
