@@ -34,8 +34,8 @@
 //   PMUC  (with pmu=EVENTS) u32 event count, u32 events[6], u32 core mask: the PMU's setup
 //   PMUS  PmuSample below: each sampled core's counters, read right after its SMPL sample
 //   PDRP  u32: PMU samples lost to a full ring, then the cores whose PMU could not be opened
-//   PMUT  (with pmupid=PID) u32 pid, u32 threads ThreadMgr refused, then the u32 thid of each
-//         thread given the events
+//   PMUT  (with pmupid=PID) u32 pid, u32 threads ThreadMgr refused, u32 samples that wrote the
+//         live event types, u32 the live enables, then the u32 thid of each thread given them
 //   END   u32 0
 //
 // Stacks (stack=BYTES in the request, off by default): stackhz times a second (stackcores, cores
@@ -80,8 +80,8 @@
 // counts nothing: pmu= alone counts in the threads that were running when the capture started.
 // With pmupid=PID the events go into each thread of process PID instead, as the samples first
 // catch it running: ThreadMgr's per-thread calls (SceThreadmgrForKernel 0xFFB9CD24, an event type
-// into a thread's saved state; 0x7F831213 and 0x1D2A6815, its enables; a running thread's own
-// core gets the change by IPI), and the registers are only read. The cycle counter is enabled
+// into a thread's saved state; 0x7F831213 and 0x1D2A6815, its enables), and while a sample finds
+// it running, the live event types and enables (pmu_thread below). The cycle counter is enabled
 // with the events and left on. A thread counts only while its own PMCR has E (the process's
 // default, ProcessMgr). After the capture each thread's event counters are stopped and their
 // types set back to 0.
@@ -272,7 +272,8 @@ typedef int (*PmonSelectFn)(SceUID thid, uint32_t counter, uint32_t event);
 typedef int (*PmonEnableFn)(SceUID thid, uint32_t mask);
 static PmonSelectFn pmon_select;
 static PmonEnableFn pmon_start, pmon_stop;
-static uint32_t pmu_pid, pmu_thid[PMU_THREADS], pmu_nthreads, pmu_refused;
+static uint32_t pmu_pid, pmu_thid[PMU_THREADS], pmu_nthreads, pmu_refused, pmu_type_writes,
+    pmu_enable_writes;
 static uint32_t ktext_lo[KTEXT_MAX], ktext_hi[KTEXT_MAX], nktext; // sorted by ktext_lo
 typedef struct WaitObject {
     uint32_t id, type;
@@ -377,26 +378,44 @@ static void watch(uint32_t cpu, uint32_t thid) {
     }
 }
 
-// pmupid=: the events and their enables, with the cycle counter's, into thread thid's own PMU
-// state, once a thread.
-static void pmu_thread(uint32_t thid) {
-    const uint32_t n = pmu_nthreads;
+// pmupid=: thread thid of that process, sampled running on core cpu. Once a thread, the events
+// and their enables, with the cycle counter's, into its saved state through ThreadMgr; and at
+// each sample the core's live event types and enables made the capture's. ThreadMgr's select
+// writes only the saved state, and for a running thread it only asks that thread's core to
+// reschedule: a thread that keeps running keeps its old types in the registers, and its next
+// switch-out saves those over the new ones. Written while the thread runs, the types go with it
+// from then on; its enables come back at each switch-in from its saved state, which only
+// ThreadMgr's calls set (the switch saves no enables). (The thread can be switched out between the sample and the write: the next
+// thread then keeps the capture's types, and the next sample of thid corrects its own.)
+static void pmu_thread(uint32_t cpu, uint32_t thid) {
+    const uint32_t enables = 0x80000000u | ((1u << pmu_nevents) - 1u);
+    uint32_t n = pmu_nthreads, known = 0;
     for (uint32_t i = 0; i < n; i++) {
-        if (pmu_thid[i] == thid) {
-            return;
+        known |= pmu_thid[i] == thid;
+    }
+    if (!known && n < PMU_THREADS) {
+        int refused = 0;
+        for (uint32_t e = 0; e < pmu_nevents; e++) {
+            refused |= pmon_select((SceUID)thid, e, pmu_events[e]) < 0;
+        }
+        refused |= pmon_start((SceUID)thid, enables) < 0;
+        pmu_refused += (uint32_t)refused;
+        pmu_thid[n] = thid;
+        pmu_nthreads = n + 1;
+    }
+    volatile uint32_t *const m = dbg + (cpu * 0x2000u + PMU_OFF) / 4;
+    int written = 0;
+    for (uint32_t e = 0; e < pmu_nevents; e++) {
+        if ((m[PMXEVTYPER(e) / 4] & 0xFFu) != pmu_events[e]) {
+            m[PMXEVTYPER(e) / 4] = pmu_events[e];
+            written = 1;
         }
     }
-    if (n == PMU_THREADS) {
-        return;
+    pmu_type_writes += (uint32_t)written;
+    if ((m[PMCNTENSET / 4] & enables) != enables) {
+        m[PMCNTENSET / 4] = enables;
+        pmu_enable_writes++;
     }
-    int refused = 0;
-    for (uint32_t e = 0; e < pmu_nevents; e++) {
-        refused |= pmon_select((SceUID)thid, e, pmu_events[e]) < 0;
-    }
-    refused |= pmon_start((SceUID)thid, 0x80000000u | ((1u << pmu_nevents) - 1u)) < 0;
-    pmu_refused += (uint32_t)refused;
-    pmu_thid[n] = thid;
-    pmu_nthreads = n + 1;
 }
 
 // Each watched thread's state now, running or not.
@@ -620,8 +639,8 @@ static int sampler(SceSize args, void *argp) {
             if (wait_pid && s->pid == wait_pid && s->thid) {
                 watch(cpu, s->thid);
             }
-            if (pmu_pid && s->pid == pmu_pid && s->thid) {
-                pmu_thread(s->thid);
+            if (pmu_pid && s->pid == pmu_pid && s->thid && pmu_mask & (1u << cpu)) {
+                pmu_thread(cpu, s->thid);
             }
             asm volatile("dmb" ::: "memory");
             head = h + 1;
@@ -896,7 +915,7 @@ static int start_sampler(uint32_t hz, uint32_t cores, uint32_t stack, uint32_t s
     }
     head = tail = dropped = 0;
     pmu_head = pmu_tail = pmu_dropped = 0;
-    pmu_nthreads = pmu_refused = 0;
+    pmu_nthreads = pmu_refused = pmu_type_writes = pmu_enable_writes = 0;
     pmu_mask = pmu_nevents ? open_pmu(pmu_cores) : 0;
     pmu_failed = pmu_nevents ? pmu_cores & ~pmu_mask : 0;
     stack_head = stack_tail = stack_dropped = 0;
@@ -1298,11 +1317,12 @@ static void capture(uint32_t seconds, uint32_t hz, uint32_t cores, uint32_t stac
         put(fd, "PDRP", pdrp, sizeof(pdrp));
     }
     if (pmu_pid) {
-        uint32_t pmut[2 + PMU_THREADS] = {pmu_pid, pmu_refused};
+        uint32_t pmut[4 + PMU_THREADS] = {pmu_pid, pmu_refused, pmu_type_writes,
+                                          pmu_enable_writes};
         for (uint32_t i = 0; i < pmu_nthreads; i++) {
-            pmut[2 + i] = pmu_thid[i];
+            pmut[4 + i] = pmu_thid[i];
         }
-        put(fd, "PMUT", pmut, (2 + pmu_nthreads) * sizeof(uint32_t));
+        put(fd, "PMUT", pmut, (4 + pmu_nthreads) * sizeof(uint32_t));
     }
     if (waits) {
         const uint32_t wdrp[2] = {wait_dropped, watched};
@@ -1364,8 +1384,10 @@ static void capture(uint32_t seconds, uint32_t hz, uint32_t cores, uint32_t stac
                          done, counted, pmu_dropped, pmu_failed);
     }
     if (pmu_pid) {
-        ksceKernelPrintf("[psp2prof] %s: process 0x%X's PMU events in %u threads, %u refused\n",
-                         done, pmu_pid, pmu_nthreads, pmu_refused);
+        ksceKernelPrintf("[psp2prof] %s: process 0x%X's PMU events in %u threads, %u refused; "
+                         "samples that set the live types %u, the enables %u\n",
+                         done, pmu_pid, pmu_nthreads, pmu_refused, pmu_type_writes,
+                         pmu_enable_writes);
     }
     if (waits) {
         ksceKernelPrintf("[psp2prof] %s: %u wait samples of %u threads, %u dropped; %u wait "

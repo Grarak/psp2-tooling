@@ -161,7 +161,8 @@ def main():
           f'--max-cycles; {cap["pmu_dropped"]} PMU samples dropped)')
     if cap['pmu_pid']:
         print(f'events in process {cap["pmu_pid"]:#x}\'s threads: {len(cap["pmu_threads"])} given, '
-              f'{cap["pmu_refused"]} refused')
+              f'{cap["pmu_refused"]} refused; samples that set the live types '
+              f'{cap["pmu_type_writes"]}, the enables {cap["pmu_enable_writes"]}')
     if not totals[0]:
         return
     cyc = totals[-1]
