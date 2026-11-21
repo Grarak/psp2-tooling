@@ -1,7 +1,8 @@
 # psp2-tooling
 
 Host tools for working with a PS Vita DevKit from Linux: console and power, app installs and
-launches, input, HDMI capture, CPU profiles (user and kernel space) and Sony Razor GPU data.
+launches, input, HDMI capture, CPU profiles (user and kernel space), clang profile-guided builds
+and Sony Razor GPU data.
 Each tool's `--help` (or its header) says how to use it; `examples/` has worked runs.
 
 - Linux only.
@@ -137,6 +138,21 @@ process's module lists, the thread names, and for a sample inside a syscall the 
 the SVC handler saved: kernel time shows up under its caller. DTrace stays for call stacks: its
 register and stack snapshots of user-mode samples are what `unwind_snapshots.py` walks, which
 psp2prof cannot take from another core.
+
+## pgo/
+
+| Tool | What it does |
+|---|---|
+| `build-profile-rt.sh` | Builds LLVM's profile runtime (compiler-rt) for the Vita, to link into an app compiled with clang's `-fprofile-instr-generate` |
+
+LLVM's runtime maps files (mmap) only in its continuous and merge modes, which the Vita cannot
+do: `vita_profile_shims.c` backs anonymous mappings with memory blocks and refuses file
+mappings, and `InstrProfilingPlatformVita.c` replaces the Linux platform file. Build it from the
+llvm-project source of the same release as the clang that compiles the app (`CC`, `AR`): the raw
+profile format is that release's. The system ends an app without an exit, so nothing writes the
+counts at exit: the app writes them itself (`__llvm_profile_get_size_for_buffer`,
+`__llvm_profile_write_buffer` into a memory block, then `sceIoWrite`), and `llvm-profdata merge`
+on the PC turns one or more of those files into the profile for `-fprofile-instr-use`.
 
 ## razor/
 
