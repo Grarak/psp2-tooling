@@ -6,6 +6,7 @@
  * "[target-files] ..." and in host0:/target_files.out:
  *
  *   df DEV        DEV's size and free space ("ux0:")
+ *   need DEV MIB  stop here (and fail) unless DEV has MIB MiB free
  *   ls DIR        the entries of DIR: size, d for a directory, modification time
  *   copy SRC DST  SRC to DST, created or truncated: host0: to the target installs a file,
  *                 the target to host0: fetches one
@@ -22,6 +23,7 @@
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -82,7 +84,7 @@ static int write_full(SceUID fd, const char *buf, int size)
     return done;
 }
 
-static void cmd_df(const char *dev)
+static long long cmd_df(const char *dev)
 {
     SceIoDevInfo info;
     int ret;
@@ -92,10 +94,11 @@ static void cmd_df(const char *dev)
     if (ret < 0) {
         report("df %s: 0x%08X", dev, ret);
         failed++;
-        return;
+        return -1;
     }
     report("df %s: %lld MiB, %lld MiB free, %u-byte clusters", dev, (long long)info.max_size >> 20,
            (long long)info.free_size >> 20, (unsigned)info.cluster_size);
+    return (long long)info.free_size >> 20;
 }
 
 static void cmd_ls(const char *dir)
@@ -128,6 +131,7 @@ static void cmd_ls(const char *dir)
 static void cmd_copy(const char *src, const char *dst)
 {
     SceUID in = sceIoOpen(src, SCE_O_RDONLY, 0), o;
+    SceInt64 t0 = sceKernelGetProcessTimeWide(), us;
     long long total = 0;
     int n = 0;
 
@@ -155,7 +159,9 @@ static void cmd_copy(const char *src, const char *dst)
     sceIoClose(in);
     if (sceIoClose(o) < 0 && n == 0)
         n = -1;
-    report("copy %s -> %s: %lld bytes%s", src, dst, total, n < 0 ? ", FAILED" : "");
+    us = sceKernelGetProcessTimeWide() - t0;
+    report("copy %s -> %s: %lld bytes in %lld ms (%lld KiB/s)%s", src, dst, total, us / 1000,
+           us ? total * 1000000 / us / 1024 : 0, n < 0 ? ", FAILED" : "");
     if (n < 0)
         failed++;
 }
@@ -261,6 +267,15 @@ int main(void)
             continue;
         if (!strcmp(argv[0], "df") && argc == 2)
             cmd_df(argv[1]);
+        else if (!strcmp(argv[0], "need") && argc == 3) {
+            long long free_mib = cmd_df(argv[1]);
+
+            if (free_mib < atoll(argv[2])) {
+                report("need %s MiB on %s: not there, stopping", argv[2], argv[1]);
+                failed++;
+                break;
+            }
+        }
         else if (!strcmp(argv[0], "ls") && argc == 2)
             cmd_ls(argv[1]);
         else if (!strcmp(argv[0], "copy") && argc == 3)
