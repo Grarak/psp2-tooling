@@ -1481,7 +1481,12 @@ class TargetManager:
                 elif self.answered:
                     # DfMgr's link came up again under a connected host: connect afresh.
                     self.connect()
-                # else it is the answer to the connect under way.
+                else:
+                    # DfMgr started after this host's connect went out, on a link that was
+                    # open before the Vita booted, and the connect reached nobody: the
+                    # protocols registered so far (DRFP, LOADP) are announced only on a
+                    # connect. A plain 0/0 connects it; to a connected DfMgr it changes nothing.
+                    self.dcmp(0, 0)
             elif subject in (0x8E, 0x8F) and state == 0:
                 # Sony Target Manager performs a temporary target disconnect here. On the
                 # direct Vita USB link 0/1 or 0/3 goes straight to DfMgr. Across the CP link,
