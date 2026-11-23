@@ -107,6 +107,7 @@ Don't remove retail-cp from the config by hand first: without it nothing can cle
 | `session.sh` | One boot: power up, optional VPK install, launch apps with timed HDMI grabs, audio, input and commands, power off |
 | `vcp_capture.py` | Screenshot of what VitaOS displays (VCP), standalone or through a running `deci4p_host.py` |
 | `vpk_promoter/` | Installs a VPK through the Vita's own promoter, over host0: (`stage.py` prepares it) |
+| `target_files/` | DevKit: files on and off the Vita's storage, directory listings and free space, from a command file on host0: (launched by path) |
 | `retail_vita.sh` | Retail Vita only: copy files on and off, list directories, reset, over the USB link alone |
 | `parse_core.py` | Reads a Vita core dump (psp2core-*.psp2dmp): threads, registers, modules, backtraces; writes an ARM core for gdb |
 
