@@ -8,6 +8,7 @@
  *   df DEV        DEV's size and free space ("ux0:")
  *   need DEV MIB  stop here (and fail) unless DEV has MIB MiB free
  *   ls DIR        the entries of DIR: size, d for a directory, modification time
+ *   mkdir DIR     DIR made, its parent there already; one that exists is fine
  *   copy SRC DST  SRC to DST, created or truncated: host0: to the target installs a file,
  *                 the target to host0: fetches one
  *   over SRC DST  write SRC over the existing DST in place, without truncating or
@@ -124,6 +125,21 @@ static void cmd_ls(const char *dir)
     sceIoDclose(d);
     if (n < 0) {
         report("ls %s: read 0x%08X", dir, n);
+        failed++;
+    }
+}
+
+static void cmd_mkdir(const char *dir)
+{
+    SceIoStat st;
+    int ret = sceIoMkdir(dir, 0777);
+
+    if (ret >= 0)
+        report("mkdir %s: made", dir);
+    else if (sceIoGetstat(dir, &st) >= 0 && SCE_S_ISDIR(st.st_mode))
+        report("mkdir %s: there already", dir);
+    else {
+        report("mkdir %s: 0x%08X", dir, ret);
         failed++;
     }
 }
@@ -278,6 +294,8 @@ int main(void)
         }
         else if (!strcmp(argv[0], "ls") && argc == 2)
             cmd_ls(argv[1]);
+        else if (!strcmp(argv[0], "mkdir") && argc == 2)
+            cmd_mkdir(argv[1]);
         else if (!strcmp(argv[0], "copy") && argc == 3)
             cmd_copy(argv[1], argv[2]);
         else if (!strcmp(argv[0], "over") && argc == 3)
