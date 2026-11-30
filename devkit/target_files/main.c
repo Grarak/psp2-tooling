@@ -9,6 +9,7 @@
  *   need DEV MIB  stop here (and fail) unless DEV has MIB MiB free
  *   ls DIR        the entries of DIR: size, d for a directory, modification time
  *   mkdir DIR     DIR made, its parent there already; one that exists is fine
+ *   rm FILE       FILE removed; one that is not there is fine
  *   copy SRC DST  SRC to DST, created or truncated: host0: to the target installs a file,
  *                 the target to host0: fetches one
  *   over SRC DST  write SRC over the existing DST in place, without truncating or
@@ -140,6 +141,29 @@ static void cmd_mkdir(const char *dir)
         report("mkdir %s: there already", dir);
     else {
         report("mkdir %s: 0x%08X", dir, ret);
+        failed++;
+    }
+}
+
+static void cmd_rm(const char *file)
+{
+    SceIoStat st;
+    int ret;
+
+    if (sceIoGetstat(file, &st) < 0) {
+        report("rm %s: not there", file);
+        return;
+    }
+    if (SCE_S_ISDIR(st.st_mode)) {
+        report("rm %s: a directory, not removed", file);
+        failed++;
+        return;
+    }
+    ret = sceIoRemove(file);
+    if (ret >= 0)
+        report("rm %s: removed", file);
+    else {
+        report("rm %s: 0x%08X", file, ret);
         failed++;
     }
 }
@@ -296,6 +320,8 @@ int main(void)
             cmd_ls(argv[1]);
         else if (!strcmp(argv[0], "mkdir") && argc == 2)
             cmd_mkdir(argv[1]);
+        else if (!strcmp(argv[0], "rm") && argc == 2)
+            cmd_rm(argv[1]);
         else if (!strcmp(argv[0], "copy") && argc == 3)
             cmd_copy(argv[1], argv[2]);
         else if (!strcmp(argv[0], "over") && argc == 3)
