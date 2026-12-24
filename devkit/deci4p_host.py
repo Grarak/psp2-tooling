@@ -1537,11 +1537,24 @@ class UsbLink:
                 f'no {USB_VENDOR:04x}:{product:04x} on this machine')
         # DECI4p is the vendor interface: on retail other plugins' USB functions can share the
         # device ahead of it (udcd_uvc's video interfaces), and their kernel drivers stay bound.
-        configuration = device.get_active_configuration()
+        try:
+            configuration = device.get_active_configuration()
+        except usb.core.USBError:
+            # macOS leaves a device without a driver of its own unconfigured; Linux never does.
+            if sys.platform != 'darwin':
+                raise
+            device.set_configuration()
+            configuration = device.get_active_configuration()
         interface = (usb.util.find_descriptor(configuration, bInterfaceClass=0xff) or
                      configuration[(0, 0)])
-        if device.is_kernel_driver_active(interface.bInterfaceNumber):
-            device.detach_kernel_driver(interface.bInterfaceNumber)
+        try:
+            if device.is_kernel_driver_active(interface.bInterfaceNumber):
+                device.detach_kernel_driver(interface.bInterfaceNumber)
+        except (NotImplementedError, usb.core.USBError):
+            # macOS lets only root detach a driver. The vendor interface has none: if one does
+            # hold it, the first transfer fails.
+            if sys.platform != 'darwin':
+                raise
 
         def endpoint(direction):
             return usb.util.find_descriptor(interface, custom_match=lambda e: (

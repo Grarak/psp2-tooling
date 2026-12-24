@@ -14,7 +14,8 @@ Or psp2prof's stack snapshots (psp2prof.py --stack: STAK records in NAME.p2pf) o
     profile/unwind_snapshots.py --p2pf RUN/race.p2pf --pid PID --elf app.elf --out RUN/cfi
 
 Unwinding goes through elfutils' libdwfl (libdw.so.1, arm32_cfi.py): it never scans a
-stack for plausible addresses or guesses LR, and stops where the captured bytes end.
+stack for plausible addresses or guesses LR, and stops where the captured bytes end. macOS
+has no libdw: there the same CFI is read by dwarf_cfi.py.
 """
 import argparse
 from bisect import bisect_right
@@ -27,6 +28,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import arm32_cfi as engine  # noqa: E402
+import dwarf_cfi  # noqa: E402
 import elf32 as packaging  # noqa: E402
 
 MAX_BYTES = 32768
@@ -44,6 +46,7 @@ class VitaElf:
         self.path = Path(path)
         elf = packaging.Elf(self.path, 2)
         self.sha256 = packaging.sha(elf.data)
+        self.data, self.sections = elf.data, elf.sections
         require(isinstance(expected_sha, str) and re.fullmatch(r'[0-9a-f]{64}', expected_sha)
                 and self.sha256 == expected_sha, 'Recorded/local ELF SHA-256 mismatch')
         self.kind = 2
@@ -82,6 +85,13 @@ class VitaElf:
                 symbols.add((value & ~1,size,label))
         self.symbols = sorted(symbols)
         self.symbol_starts = [s[0] for s in self.symbols]
+
+    def frame_section(self, name):
+        """A CFI section's bytes and address."""
+        section = self.sections.get(name)
+        if section is None or not section.size:
+            return b'', 0
+        return self.data[section.offset:section.offset+section.size], section.address
 
     def symbol(self, address):
         at = bisect_right(self.symbol_starts,address)-1
@@ -364,6 +374,9 @@ def analyze(info_path,elf_path,output,max_depth=64,pid=None):
     derived,diagnostics = [],[]
     callers = 0
     version = None
+    # macOS has no libdw. Elsewhere a missing libdw stays an error.
+    fallback = (dwarf_cfi.Unwinder(elf,mappings,max_depth)
+                if sys.platform == 'darwin' and not engine.ctypes.util.find_library('dw') else None)
     for row in rows:
         frames = [row['upc']]
         flags = 2
@@ -372,16 +385,20 @@ def analyze(info_path,elf_path,output,max_depth=64,pid=None):
             sample = engine.Sample(row['event_index'],row['stack_offset'],row['pid'],row['tid'],
                                    row['timestamp'],row['upc'],round(1e9/info['hz']),1,
                                    tuple(row['registers']),row['raw_stack'],len(row['raw_stack']))
-            observer = RawCfiObserver(sample)
-            context = engine.Dwfl({path:(elf,0)},mappings,max_depth,frame_observer=observer)
-            try:
-                result = context.unwind(sample)
-                version = context.version
-            finally:
-                context.close()
+            if fallback:
+                result = fallback.unwind(sample)
+                version = fallback.version
+            else:
+                observer = RawCfiObserver(sample)
+                context = engine.Dwfl({path:(elf,0)},mappings,max_depth,frame_observer=observer)
+                try:
+                    result = context.unwind(sample)
+                    version = context.version
+                finally:
+                    context.close()
+                if observer.error and result['stop'] not in ('depth_limit','captured_stack_unavailable'):
+                    result['stop'] = observer.error
             proven = [frame['raw_pc'] for frame in result['frames']]
-            if observer.error and result['stop'] not in ('depth_limit','captured_stack_unavailable'):
-                result['stop'] = observer.error
             require(not proven or (proven[0] & ~1) == (row['upc'] & ~1),
                     'CFI interrupted frame differs from native user PC')
             require(all(type(pc) is int and 0 < pc < 0xffffffff and pc & ~1 for pc in proven),
@@ -404,12 +421,13 @@ def analyze(info_path,elf_path,output,max_depth=64,pid=None):
         for row in derived: stream.write(json.dumps(row)+'\n')
     with Path(f'{output}.cfi.jsonl').open('w') as stream:
         for row in diagnostics: stream.write(json.dumps(row)+'\n')
-    report = dict(schema_version=VERSION,method='SHA-verified fixed ET_EXEC + libdwfl DWARF CFI; captured bytes only',
+    report = dict(schema_version=VERSION,method='SHA-verified fixed ET_EXEC + '+('dwarf_cfi.py' if fallback else 'libdwfl')+
+                  ' DWARF CFI; captured bytes only',
                   source_info=str(Path(info_path).resolve()),source_info_sha256=packaging.sha(Path(info_path).read_bytes()),
                   elf_sha256=original_sha,identity='Explicit SHA-256; no fabricated GNU build ID',
                   selected_pid=info['selected_pid'],loaded_text_base=elf.base,
                   unwind_sections=elf.unwind_sections,libdw_version=version,
-                  engine_sha256=packaging.sha(Path(engine.__file__).read_bytes()),
+                  engine_sha256=packaging.sha(Path((dwarf_cfi if fallback else engine).__file__).read_bytes()),
                   primary_samples=info['primary_samples'],primary_user_samples=info['primary_user_samples'],
                   snapshot_events=len(rows),snapshot_events_with_callers=callers,
                   denominator_note='Snapshot events are independent of primary PC events; no timestamp pairing',

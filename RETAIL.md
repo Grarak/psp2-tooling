@@ -90,7 +90,7 @@ A hang outside those steps needs an L-held boot, which skips every taiHEN plugin
 
 `deci4p_host.py` and `devkit_console.py` drive the Vita's USB device directly:
 
-- They need write access to it (root or a udev rule) and pyusb.
+- They need write access to it (root or a udev rule; on macOS neither) and pyusb.
 - `deci4p_host.py --control` takes a Unix socket path, which must stay under about 100
   characters.
 
