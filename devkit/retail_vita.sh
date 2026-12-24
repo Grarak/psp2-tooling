@@ -15,9 +15,11 @@
 #
 # Files go through host0:, which deci4p_host.py serves (DRFP), and retail-cp's "copy" word.
 # A deci4p_host.py is started when none of ours serves the link (WORK, default
-# /tmp/retail-vita; HOST0, default $WORK/host0); it needs root or a udev rule for the device.
+# /tmp/retail-vita; HOST0, default $WORK/host0); it needs root or a udev rule for the device
+# (neither on macOS).
 set -u
 TOOLS=$(cd "$(dirname "$0")" && pwd)
+[ "$(uname)" = Darwin ] && . "$TOOLS/macos/host.sh"
 WORK=${WORK:-/tmp/retail-vita}
 HOST0=${HOST0:-$WORK/host0}
 PY=${PYTHON:-python3}

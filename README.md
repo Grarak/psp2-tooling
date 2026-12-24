@@ -1,17 +1,34 @@
 # psp2-tooling
 
-Host tools for working with a PS Vita DevKit from Linux: console and power, app installs and
+Host tools for working with a PS Vita DevKit from Linux or macOS: console and power, app installs and
 launches, input, HDMI capture, CPU profiles (user and kernel space), clang profile-guided builds
 and Sony Razor GPU data.
 Each tool's `--help` (or its header) says how to use it; `examples/` has worked runs.
 
-- Linux only.
+- Linux, or macOS (see [macOS](#macos)).
 - Tested on a DevKit with firmware 3.65, Ensō and taiHEN (unsafe homebrew enabled).
 - The DevKit was connected on every port: the CP board's mini-USB, the Vita's own USB port
   (UDC), and HDMI into a USB capture card (MacroSilicon MS2109). Target Manager must not run.
 - Python 3 with pyusb; VitaSDK (`$VITASDK`) for the on-device parts and the profilers'
   symbols; elfutils' libdw for unwinding; perf or [hotspot](https://github.com/KDAB/hotspot)
   to view profiles; ffmpeg and arecord for HDMI.
+
+## macOS
+
+```
+brew install libusb bash ffmpeg      # and coreutils if there is no timeout command
+pip install pyusb
+```
+
+- The tools and their options are the same. No root and no udev rule. `session.sh` starts itself
+  again under Homebrew's bash (macOS has 3.2; `BASH5=PATH` names another), and `devkit/macos/`
+  has the other commands it takes from Linux.
+- HDMI capture goes through AVFoundation: `CAPDEV` and `AUDDEV` are device names from
+  `ffmpeg -f avfoundation -list_devices true -i ""`, `CAPSIZE` and `CAPFPS` the video mode
+  (default 1280x720 at 60). The terminal needs the camera and microphone permissions.
+- There is no libdw: `unwind_snapshots.py` reads the ELF's CFI with `profile/dwarf_cfi.py`.
+- perf and hotspot are Linux only. `perf_data.py` still writes the perf.data; open it, with the
+  ELF, on a Linux machine.
 
 ## Retail Vita
 
@@ -108,6 +125,7 @@ Don't remove retail-cp from the config by hand first: without it nothing can cle
 | `vcp_capture.py` | Screenshot of what VitaOS displays (VCP), standalone or through a running `deci4p_host.py` |
 | `vpk_promoter/` | Installs a VPK through the Vita's own promoter, over host0: (`stage.py` prepares it) |
 | `target_files/` | DevKit: files on and off the Vita's storage, directory listings and free space, from a command file on host0: (launched by path) |
+| `macos/` | What `session.sh` and `retail_vita.sh` use from a Linux host, on macOS |
 | `retail_vita.sh` | Retail Vita only: copy files on and off, list directories, reset, over the USB link alone |
 | `parse_core.py` | Reads a Vita core dump (psp2core-*.psp2dmp): threads, registers, modules, backtraces; writes an ARM core for gdb |
 
@@ -119,7 +137,7 @@ Don't remove retail-cp from the config by hand first: without it nothing can cle
 | `psp2prof.py` | Asks the loaded plugin for a capture over host0: and waits for it; `--pmu` also counts up to six Cortex-A9 PMU events per core (cache refills, stall cycles, ...) next to each PC sample; the kernel keeps the PMU per thread, so `--pmu-pid` sets them in one process's threads |
 | `pmu_attr.py` | Credits a `--pmu` capture's counts to the functions its PC samples landed in: rates per phase of a thread (cache refills and stall cycles per 1000 cycles) |
 | `vita_prof.py` | Sony's DTrace sampler over DECI4p: user and kernel PCs, or register and stack snapshots for call stacks |
-| `unwind_snapshots.py` | Unwinds `vita_prof.py`'s snapshots with the ELF's DWARF CFI (libdw); `arm32_cfi.py` and `elf32.py` are its parts |
+| `unwind_snapshots.py` | Unwinds `vita_prof.py`'s snapshots with the ELF's DWARF CFI (libdw); `arm32_cfi.py`, `dwarf_cfi.py` (macOS, which has no libdw) and `elf32.py` are its parts |
 | `leaf_callers.py` | Callers of samples DWARF CFI cannot unwind (Sony's modules, asm memcpy/memset, divisions), from DTrace or psp2prof snapshots; moves psp2prof's to their callers for `unwind_snapshots.py` |
 | `perf_data.py` | Turns psp2prof captures or DTrace samples (with stacks) into perf.data for hotspot and perf |
 

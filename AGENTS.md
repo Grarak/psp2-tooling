@@ -1,7 +1,7 @@
 # AGENTS.md
 
 How to debug and profile an app on a PS Vita DevKit, or a retail Vita with `retail-cp/`
-installed, from Linux with this repo's tools: power cycle, launch, profile the CPU and GPU,
+installed, from Linux or macOS with this repo's tools: power cycle, launch, profile the CPU and GPU,
 collect the results, analyze them. It applies to any app built with VitaSDK. Each tool's
 `--help` (or its header docstring) has every option; `examples/` has one script per workflow,
 and the steps below show what those scripts do so you can adapt them. Where a retail Vita
@@ -54,7 +54,7 @@ OUT/console.log, OUT/deci4p.log      OUT/launch-N/, HOST0/psp2prof/, HOST0/*.rzl
 port (`NORESET=1` keeps the running boot), step 2 has no CP console (the console is
 `OUT/tty.log`), launches wait until LOADP is announced, and step 4 leaves the Vita on.
 
-The analysis happens on Linux after the boot. A boot costs about a minute before the app
+The analysis happens on the host after the boot. A boot costs about a minute before the app
 starts, so plan what to measure, when (seconds after the launch) and for how long first.
 
 ## Rules
@@ -77,10 +77,20 @@ starts, so plan what to measure, when (seconds after the launch) and for how lon
 - **Absolute paths.** `RUN=` commands run inside `OUT/launch-N/`: a relative `HOST0` or ELF
   path there points nowhere. The examples take `HOST0` from their first argument, so give
   them an absolute one.
-- **Short socket paths.** AF_UNIX paths are at most 108 bytes; `session.sh` puts its socket
+- **Short socket paths.** AF_UNIX paths are at most 108 bytes (104 on macOS); `session.sh` puts its socket
   in `$XDG_RUNTIME_DIR`. Do the same for a manual `--control`.
 - **Console first.** When the app dies, hangs or a profile comes back empty, read
   `OUT/console.log` and `OUT/tty.log` before anything else (see Crashes).
+
+## On macOS
+
+Install what the README's macOS section lists; the steps below are the same, except:
+
+- No udev rule or root is needed for the USB devices.
+- `CAPDEV` and `AUDDEV` are AVFoundation device names, not `/dev/v4l` and ALSA ones.
+- `unwind_snapshots.py` reads the CFI itself (`dwarf_cfi.py`), as there is no `libdw`.
+- `perf` and `hotspot` do not exist: read `prof.txt` and `cfi.stacks.jsonl`, or open the
+  perf.data on a Linux machine.
 
 ## Once per DevKit
 

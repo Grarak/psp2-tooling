@@ -14,9 +14,10 @@
 #   INSTALL=1        first run host0:/promoter.bin (devkit/vpk_promoter/stage.py staged HOST0)
 #   STOP=REGEX       console lines that end a launch and force the DevKit off (an assert ...)
 #   GRAB="T..."      an HDMI frame T seconds after each launch: grab-T.png (CAPDEV: the V4L2
-#                    device, default the MacroSilicon USB capture card)
+#                    device, default the MacroSilicon USB capture card; on macOS its
+#                    AVFoundation name, with CAPSIZE and CAPFPS for its video mode)
 #   AUDIO="T SECS"   SECS seconds of HDMI audio from T seconds: audio-T.wav (AUDDEV: the ALSA
-#                    device, default the MacroSilicon card's)
+#                    device, default the MacroSilicon card's; on macOS its AVFoundation name)
 #   PRESS="T=CMD;.." psp2_input.py commands T seconds after each launch ("35=press circle")
 #   RUN="T=CMD;.."   shell commands T seconds after each launch, in the background, with $SOCK
 #                    (the control socket), $DECI_LOG, $LAUNCH_DIR and $TOOLS set (profilers)
@@ -32,12 +33,16 @@
 # Ctrl-C (or killing the PID in OUT/session.pid) ends the launch and powers the DevKit off.
 set -u
 TOOLS=$(cd "$(dirname "$0")/.." && pwd)
+if [ "$(uname)" = Darwin ]; then
+    . "$TOOLS/devkit/macos/host.sh"
+    macos_bash5 "$@"
+fi
 SECS=$1; shift
 : "${HOST0:?HOST0=DIR is required}"
 OUT=${OUT:-devkit-run-$(date +%Y%m%d-%H%M%S)}
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
-# AF_UNIX paths are limited to 108 bytes.
+# AF_UNIX paths are limited to 108 bytes (104 on macOS).
 SOCK=${XDG_RUNTIME_DIR:-/tmp}/psp2-session-$$.sock
 DECI_LOG=$OUT/deci4p.log
 # What console.log is made from: the CP's mini-USB console, or on retail the TTYP channels.
@@ -211,16 +216,24 @@ for launch in "$@"; do
         for t in ${GRAB:-}; do
             if due "$t" && [ -z "${done_at[grab$t]:-}" ]; then
                 # The capture's first frames after an open are old buffers: the 11th is kept.
-                ffmpeg -nostdin -v error -f v4l2 -input_format mjpeg -framerate 60 -video_size 1280x720 \
-                    -i "${CAPDEV:-/dev/v4l/by-id/usb-MACROSILICON_USB_Video-video-index0}" \
-                    -vf 'select=gte(n\,10)' -frames:v 1 -y "$LAUNCH_DIR/grab-$t.png" 2>> "$LAUNCH_DIR/actions.log"
+                if declare -F macos_grab > /dev/null; then
+                    macos_grab "$LAUNCH_DIR/grab-$t.png" 2>> "$LAUNCH_DIR/actions.log"
+                else
+                    ffmpeg -nostdin -v error -f v4l2 -input_format mjpeg -framerate 60 -video_size 1280x720 \
+                        -i "${CAPDEV:-/dev/v4l/by-id/usb-MACROSILICON_USB_Video-video-index0}" \
+                        -vf 'select=gte(n\,10)' -frames:v 1 -y "$LAUNCH_DIR/grab-$t.png" 2>> "$LAUNCH_DIR/actions.log"
+                fi
                 echo "grab $t s: $(date +%T.%3N)" >> "$LAUNCH_DIR/actions.log"
                 done_at[grab$t]=1
             fi
         done
         if [ -n "${AUDIO:-}" ] && due "${AUDIO%% *}" && [ -z "${done_at[audio]:-}" ]; then
-            arecord -q -D "${AUDDEV:-hw:CARD=MS2109,DEV=0}" -f S16_LE -r 48000 -c 2 -d "${AUDIO##* }" \
-                "$LAUNCH_DIR/audio-${AUDIO%% *}.wav" 2>> "$LAUNCH_DIR/actions.log" &
+            if declare -F macos_audio > /dev/null; then
+                macos_audio "${AUDIO##* }" "$LAUNCH_DIR/audio-${AUDIO%% *}.wav" 2>> "$LAUNCH_DIR/actions.log" &
+            else
+                arecord -q -D "${AUDDEV:-hw:CARD=MS2109,DEV=0}" -f S16_LE -r 48000 -c 2 -d "${AUDIO##* }" \
+                    "$LAUNCH_DIR/audio-${AUDIO%% *}.wav" 2>> "$LAUNCH_DIR/actions.log" &
+            fi
             jobs_+=($!)
             echo "audio ${AUDIO%% *} s for ${AUDIO##* } s: $(date +%T.%3N)" >> "$LAUNCH_DIR/actions.log"
             done_at[audio]=1

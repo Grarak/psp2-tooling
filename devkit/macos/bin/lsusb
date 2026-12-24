@@ -1,0 +1,16 @@
+#!/bin/bash
+# lsusb -d VID:PID for macOS, which has no lsusb: prints the matching USB devices and exits 0 if
+# there are any, 1 if not. Reads the I/O registry, opens no device.
+[ $# = 2 ] && [ "$1" = -d ] && [[ "$2" =~ ^([0-9a-fA-F]{1,4}):([0-9a-fA-F]{1,4})$ ]] ||
+    { echo "usage: lsusb -d VID:PID (the only form macos/bin/lsusb has)" >&2; exit 2; }
+/usr/sbin/ioreg -r -c IOUSBHostDevice -d 1 -l -w 0 |
+    /usr/bin/awk -v vid=$((16#${BASH_REMATCH[1]})) -v pid=$((16#${BASH_REMATCH[2]})) '
+        function flush() {
+            if (v == vid && p == pid) { printf "ID %04x:%04x %s\n", v, p, name; found = 1 }
+            v = p = name = ""
+        }
+        /\+-o / { flush() }
+        /^ *"idVendor" = / { v = $NF }
+        /^ *"idProduct" = / { p = $NF }
+        /^ *"USB Product Name" = / { sub(/^[^=]*= /, ""); gsub(/"/, ""); name = $0 }
+        END { flush(); exit !found }'
